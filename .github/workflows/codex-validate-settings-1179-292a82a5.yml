@@ -1,0 +1,180 @@
+name: Settings 1179 exact-source validation
+
+on:
+  push:
+    branches:
+      - codex/validate-settings-1179-292a82a5
+
+permissions:
+  contents: read
+
+env:
+  EXPECTED_REPO: GoldArowana/pydantic-settings
+  HARNESS_PATH: .github/workflows/codex-validate-settings-1179-292a82a5.yml
+  CANDIDATE_HEAD: 76627318bdff11b6be50d4b6f18101c2b58128f2
+  CANDIDATE_TREE: 041dcf660ba760b0e464c2bc413421db0d4696d7
+  UV_PYTHON_PREFERENCE: only-managed
+  UV_NO_PROGRESS: '1'
+
+jobs:
+  identity:
+    if: ${{ github.repository == 'GoldArowana/pydantic-settings' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the workflow event
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GoldArowana/pydantic-settings
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify isolated workflow commit
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$EXPECTED_REPO"
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/validate-settings-1179-292a82a5
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $CANDIDATE_HEAD"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$CANDIDATE_TREE"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD^1 HEAD)" = "$(printf 'A\t%s' "$HARNESS_PATH")"
+          printf 'event=%s\ncandidate=%s\ncandidate_tree=%s\n' "$GITHUB_SHA" "$CANDIDATE_HEAD" "$CANDIDATE_TREE"
+      - name: Verify tracked event checkout
+        if: always()
+        run: git diff HEAD --exit-code
+
+  lint:
+    name: Canonical pre-commit (Python 3.13)
+    needs: identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the tested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GoldArowana/pydantic-settings
+          ref: ${{ env.CANDIDATE_HEAD }}
+          persist-credentials: false
+      - name: Verify exact source commit and tree
+        run: |
+          set -euo pipefail
+          case "$(git remote get-url origin)" in
+            "https://github.com/$EXPECTED_REPO"|"https://github.com/$EXPECTED_REPO.git") ;;
+            *) exit 1 ;;
+          esac
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_HEAD"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+          git diff HEAD --exit-code
+          printf 'repo=%s\nevent=%s\nsource=%s\ntree=%s\n' "$EXPECTED_REPO" "$GITHUB_SHA" "$CANDIDATE_HEAD" "$CANDIDATE_TREE"
+      - name: Set up upstream lint Python
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.12'
+          python-version: '3.13'
+          enable-cache: false
+      - name: Install the locked lint environment
+        run: |
+          set -euo pipefail
+          uv --version
+          uv sync --locked --group linting --all-extras
+          uv run --no-sync python -c 'import sys; from importlib.metadata import version; assert sys.version_info[:2] == (3, 13); print(sys.version); print({name: version(name) for name in ("pre-commit", "ruff", "mypy")})'
+          git diff HEAD --exit-code
+      - name: Run all configured pre-commit hooks
+        env:
+          UV_NO_SYNC: '1'
+        run: uv run --no-sync pre-commit run --all-files --show-diff-on-failure --color=always
+      - name: Verify tracked source after lint
+        if: always()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_HEAD"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+          git diff HEAD --exit-code
+
+  test:
+    name: ${{ matrix.label }} make test (Python 3.11)
+    needs: identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: candidate
+            source: 76627318bdff11b6be50d4b6f18101c2b58128f2
+            tree: 041dcf660ba760b0e464c2bc413421db0d4696d7
+          - label: upstream-base
+            source: d009df98c235aa83875b1663ffdd53887e422684
+            tree: 635a78fd8a1cca6c0ec8b4d4514c7c1b6e5cfcdd
+    env:
+      EXPECTED_SOURCE: ${{ matrix.source }}
+      EXPECTED_TREE: ${{ matrix.tree }}
+      PYTHON: '3.11'
+      OS: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the tested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GoldArowana/pydantic-settings
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - name: Verify exact source commit and tree
+        run: |
+          set -euo pipefail
+          case "$(git remote get-url origin)" in
+            "https://github.com/$EXPECTED_REPO"|"https://github.com/$EXPECTED_REPO.git") ;;
+            *) exit 1 ;;
+          esac
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          git diff HEAD --exit-code
+          printf 'repo=%s\nevent=%s\nsource=%s\ntree=%s\n' "$EXPECTED_REPO" "$GITHUB_SHA" "$EXPECTED_SOURCE" "$EXPECTED_TREE"
+      - name: Set up upstream minimum Python
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.12'
+          python-version: '3.11'
+          enable-cache: false
+      - name: Install the locked test environment
+        id: bootstrap
+        run: |
+          set -euo pipefail
+          uv --version
+          uv sync --locked --group testing --all-extras
+          uv run --no-sync python -c 'import sys, yaml; from importlib.metadata import version; assert sys.version_info[:2] == (3, 11); print(sys.version); print({name: version(name) for name in ("pydantic", "pydantic-core", "python-dotenv", "pytest", "PyYAML")})'
+          git diff HEAD --exit-code
+      - name: Run upstream make test with PyYAML
+        env:
+          UV_NO_SYNC: '1'
+          CONTEXT: Linux-py3.11
+        run: COVERAGE_FILE="$RUNNER_TEMP/settings-with-yaml.coverage" make test
+      - name: Run upstream make test without PyYAML
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
+        env:
+          UV_NO_SYNC: '1'
+          CONTEXT: Linux-py3.11-without-deps
+        run: |
+          set -euo pipefail
+          uv pip uninstall PyYAML
+          uv run --no-sync python -c 'from importlib.util import find_spec; assert find_spec("yaml") is None'
+          test_status=0
+          COVERAGE_FILE="$RUNNER_TEMP/settings-without-yaml.coverage" make test || test_status=$?
+          uv run --no-sync python -c 'from importlib.util import find_spec; assert find_spec("yaml") is None'
+          exit "$test_status"
+      - name: Verify tracked source after tests
+        if: always()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          git diff HEAD --exit-code
